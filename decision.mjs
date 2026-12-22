@@ -236,9 +236,10 @@ export async function decisionFetch({ input, init, access }) {
     }
   }
   const headers = new Headers({ "content-type": "application/json", accept: "application/json", Authorization: `Bearer ${access}`, ...HEADERS });
-  // the request's own host, as magpie posted it; only the endpoint may change
+  // the request's own host, as magpie posted it; the endpoint is GitHub's,
+  // under /v1 (the loader's base has no /v1, as the chat endpoints sit at the root)
   const url = new URL(request.url);
-  url.pathname = url.pathname.replace(/\/systemone$/, target.path);
+  url.pathname = `/v1${target.path}`;
   let upstream;
   try {
     upstream = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload), signal: request.signal, redirect: "error" });

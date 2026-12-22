@@ -192,12 +192,16 @@ test("what magpie wouldn't post is refused before GitHub is asked", async () => 
   await withCopilotApi(async (baseURL, seen) => {
     const hooks = await CopilotAuthPlugin({ client: {} });
     const loader = await hooks.auth.loader(async () => signedIn(), { models: {} });
-    assert.equal((await loader.fetch(`${baseURL}/v1/systemone`, { method: "POST", body: JSON.stringify({ ...BODY, model: "gpt-5" }) })).status, 400);
-    assert.equal((await loader.fetch(`${baseURL}/v1/systemone`, { method: "POST", body: "{not json" })).status, 400);
-    assert.equal((await loader.fetch(`${baseURL}/v1/systemone`, { method: "GET" })).status, 405);
-    // the prefixed name is taken as the bare one
-    assert.equal((await loader.fetch(`${baseURL}/v1/systemone`, { method: "POST", body: JSON.stringify({ ...BODY, model: "github-copilot/microsoft-decision-1-1" }) })).status, 200);
-    assert.equal(seen.length, 1);
+    assert.equal((await loader.fetch(`${baseURL}/systemone`, { method: "POST", body: JSON.stringify({ ...BODY, model: "gpt-5" }) })).status, 400);
+    assert.equal((await loader.fetch(`${baseURL}/systemone`, { method: "POST", body: "{not json" })).status, 400);
+    assert.equal((await loader.fetch(`${baseURL}/systemone`, { method: "GET" })).status, 405);
+    assert.equal(seen.length, 0);
+    // magpie posts {baseURL}/systemone, and this loader's base has no /v1: the
+    // endpoint is still GitHub's /v1 one, on the host posted to
+    assert.equal((await loader.fetch(`${baseURL}/systemone`, { method: "POST", body: JSON.stringify({ ...BODY, model: "github-copilot/microsoft-decision-1-1" }) })).status, 200);
+    assert.equal(seen[0].url, `${baseURL}/v1/systemone`);
+    assert.equal((await loader.fetch(`${baseURL}/systemone`, { method: "POST", body: JSON.stringify({ ...BODY, model: "gpt-6-luna-decisions" }) })).status, 200);
+    assert.equal(seen[1].url, `${baseURL}/v1/decisions`);
     // and a non-OAuth sign-in passes the request on untouched, as the chat path does
     const passthrough = await CopilotAuthPlugin({ client: {} });
     const loose = await passthrough.auth.loader(async () => ({ type: "api", key: "k" }), { models: {} });
