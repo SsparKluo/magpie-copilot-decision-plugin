@@ -83,6 +83,9 @@ export async function CopilotAuthPlugin({ client }) {
     config: async (cfg) => {
       cfg.provider ??= {};
       const provider = (cfg.provider["github-copilot"] ??= {});
+      // the catalog's own address and SDK, for a host that has no github-copilot entry
+      provider.npm ??= "@ai-sdk/openai-compatible";
+      provider.api ??= "https://api.githubcopilot.com";
       provider.decide = true;
       provider.models ??= {};
       Object.assign(provider.models, decisionModels());

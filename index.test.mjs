@@ -48,6 +48,8 @@ test("one provider id, OAuth login, magpie's usage hook and the decision models"
   await hooks.config(cfg);
   const provider = cfg.provider["github-copilot"];
   assert.equal(provider.decide, true);
+  assert.equal(provider.npm, "@ai-sdk/openai-compatible");
+  assert.equal(provider.api, "https://api.githubcopilot.com");
   assert.deepEqual(Object.keys(provider.models).sort(), ["gpt-6-luna-decisions", "microsoft-decision-1-1"]);
   for (const model of Object.values(provider.models)) {
     assert.equal(model.decides, true);
