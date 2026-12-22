@@ -1,14 +1,51 @@
-// System One (the OpenRouter Decisions schema magpie speaks) to and from
-// OpenAI's native Decisions API, which is how GitHub's Copilot API serves
-// gpt-6-luna-decisions on POST /v1/decisions.
+// GitHub Copilot's decision models, served through the same sign-in and
+// token as the chat models. magpie posts each question as POST
+// {baseURL}/systemone with the body {"model", "questions", "state"} (the
+// OpenRouter Decisions schema); a model marked `decides` is offered as a
+// routing group's classifier and kept from agents. The Copilot API serves
+// each decision model on its own endpoint and wire:
 //
-// Adapted from magpie-community/plugins packages/openai-decisions/adapter.mjs
-// (MIT). Two differences: the request's model is whatever the caller routed
-// to, and unknown top-level request fields are dropped instead of refused,
-// since magpie owns that shape.
+//   microsoft-decision-1-1   POST /v1/systemone   the same System One schema, passed through
+//   gpt-6-luna-decisions     POST /v1/decisions   OpenAI's native Decisions API, translated both ways
+//
+// A model sent to the other endpoint answers 400 "no model endpoints
+// available given user constraints" (checked 2026-12-22).
+//
+// The System One ↔ OpenAI translation is adapted from this repository's
+// openai-decisions package (packages/openai-decisions/adapter.mjs, MIT).
+
+import { HEADERS } from "./endpoints.mjs";
 
 const MAX_QUESTIONS = 32; // GitHub's decisions.ask limit, which its proxy enforces
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+// Neither model gives text: output.text false keeps magpie from offering them to agents.
+export const DECISION_MODEL_IDS = ["microsoft-decision-1-1", "gpt-6-luna-decisions"];
+
+/** Fresh entries for the config hook, so the host may write on them. */
+export function decisionModels() {
+  return {
+    "microsoft-decision-1-1": { name: "Microsoft Decision 1.1 (Copilot)", decides: true, output: { text: false } },
+    "gpt-6-luna-decisions": { name: "GPT-6 Luna Decisions (Copilot)", decides: true, output: { text: false } },
+  };
+}
+
+/** The endpoint and wire a model speaks; null for one Copilot has no decision endpoint for. */
+export function decisionRoute(model) {
+  const id = typeof model === "string" ? model.trim() : "";
+  if (/^microsoft-decision/.test(id)) return { model: id, path: "/systemone", wire: "systemone" };
+  if (/^gpt-6-luna/.test(id)) return { model: id, path: "/decisions", wire: "openai" };
+  return null;
+}
+
+/** Whether a request is magpie posting a decision (POST {baseURL}/systemone). */
+export function isDecisionCall(input) {
+  try {
+    return new URL(typeof input === "string" ? input : input.url).pathname.endsWith("/systemone");
+  } catch {
+    return false;
+  }
+}
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
@@ -74,6 +111,7 @@ export function toOpenAIRequest(body, model) {
         throw new Error("Unsupported question type; use choice, score or noul");
     }
   });
+  // Unknown top-level fields (ones magpie may add) are left out, not refused.
   const input = typeof body.state === "string"
     ? body.state
     : typeof body.state === "object"
@@ -138,4 +176,91 @@ export function fromOpenAIResponse(upstream, request) {
     answers.set(answer.name, result);
   }
   return { ...upstream, answers: Object.fromEntries(request.questions.filter(({ name }) => answers.has(name)).map(({ name }) => [name, answers.get(name)])) };
+}
+
+function refusal(status, message, headers) {
+  const type = status === 400 ? "invalid_request_error"
+    : status === 404 ? "not_found_error"
+    : status === 429 ? "rate_limit_error"
+    : "api_error";
+  return Response.json({ error: { type, message: `GitHub Copilot: ${message}` } }, { status, headers });
+}
+
+function keptHeaders(headers) {
+  const kept = new Headers({ "content-type": headers.get("content-type") || "application/json" });
+  for (const [key, value] of headers) {
+    if (key === "retry-after" || key === "x-request-id" || key === "x-github-request-id" || key.startsWith("x-ratelimit-")) kept.set(key, value);
+  }
+  return kept;
+}
+
+async function upstreamError(upstream, headers, target) {
+  const text = (await upstream.text()).trim().slice(0, 300);
+  if (upstream.status === 401) {
+    throw Object.assign(new Error(`GitHub Copilot turned the token away on /v1${target.path}`), { signIn: "expired" });
+  }
+  const where = `GitHub Copilot answered ${upstream.status} on /v1${target.path} for ${target.model}`;
+  return refusal(upstream.status, text ? `${where}: ${text}` : where, headers);
+}
+
+/**
+ * Answer magpie's POST {baseURL}/systemone with the account's Copilot token:
+ * by the model named, passed through to /v1/systemone or translated to and
+ * from /v1/decisions on the same host. Signed with the client headers alone,
+ * as the decisions endpoints were checked with; the chat path's initiator
+ * headers are not sent.
+ */
+export async function decisionFetch({ input, init, access }) {
+  const request = new Request(input, init);
+  if (request.method !== "POST") return refusal(405, "Only POST /v1/systemone is supported");
+  let body;
+  try {
+    body = await request.json();
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    return refusal(400, "Invalid JSON request");
+  }
+  // magpie names the model without the provider prefix; the prefixed form is taken too.
+  const named = typeof body?.model === "string" ? body.model.trim().replace(/^github-copilot\//, "") : "";
+  const target = decisionRoute(named);
+  if (!target) {
+    return refusal(400, `Unknown decision model ${JSON.stringify(body?.model ?? null)}; this provider serves ${DECISION_MODEL_IDS.join(", ")}`);
+  }
+  let payload = { ...body, model: target.model };
+  if (target.wire === "openai") {
+    try {
+      payload = toOpenAIRequest(body, target.model);
+    } catch (error) {
+      if (request.signal.aborted) throw error;
+      return refusal(400, error.message);
+    }
+  }
+  const headers = new Headers({ "content-type": "application/json", accept: "application/json", Authorization: `Bearer ${access}`, ...HEADERS });
+  // the request's own host, as magpie posted it; only the endpoint may change
+  const url = new URL(request.url);
+  url.pathname = url.pathname.replace(/\/systemone$/, target.path);
+  let upstream;
+  try {
+    upstream = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload), signal: request.signal, redirect: "error" });
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    return refusal(502, `Could not reach GitHub Copilot on /v1${target.path}`);
+  }
+  const kept = keptHeaders(upstream.headers);
+  if (!upstream.ok) return upstreamError(upstream, kept, target);
+  let data;
+  try {
+    data = await upstream.json();
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    return refusal(502, `GitHub Copilot answered /v1${target.path} with something that is not JSON`, kept);
+  }
+  if (target.wire === "openai") {
+    try {
+      data = fromOpenAIResponse(data, payload);
+    } catch (error) {
+      return refusal(502, `GitHub Copilot returned an invalid or incomplete decision answer: ${error.message}`, kept);
+    }
+  }
+  return Response.json(data, { status: upstream.status, headers: kept });
 }

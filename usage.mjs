@@ -1,10 +1,4 @@
-// The account's Copilot quota for its magpie usage card: premium requests or
-// credits, chat and completions windows.
-//
-// From magpie-community/plugins packages/copilot/usage.mjs (MIT), with the
-// GitHub host and fetch injectable. It asks copilot_internal/user with the
-// GitHub OAuth token, not the short-lived Copilot token, so reading quota
-// renews neither.
+import { HEADERS, getUrls } from "./endpoints.mjs";
 
 const names = {
   premium_interactions: "Premium requests",
@@ -38,7 +32,6 @@ function resetDate(value) {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-/** copilot_internal/user's body as magpie's usage: a plan, windows and a balance. */
 export function parseUsage(data) {
   const windows = [];
   const rootReset = resetDate(data.quota_reset_date_utc) ??
@@ -76,7 +69,7 @@ export function parseUsage(data) {
       }
       const limit = count(quota.entitlement);
       // has_quota is not the existence of an allowance: GitHub returns false
-      // for exhausted seats, and for usable token-billed seats too.
+      // for exhausted seats, and for usable token-billed seats too (#1063).
       if (limit === 0) continue;
       // New credit billing retains an integer `remaining` alongside the
       // more precise `quota_remaining`; never round away fractional credits.
@@ -132,15 +125,17 @@ export function parseUsage(data) {
   };
 }
 
-export async function readUsage(getAuth, { githubApi = "https://api.github.com", fetchImpl = globalThis.fetch, headers = {} } = {}) {
+export async function readUsage(getAuth) {
   try {
     const auth = await getAuth();
     if (auth?.type !== "oauth" || !auth.refresh) {
       return { windows: [], error: "No GitHub OAuth sign-in is available", signIn: "kept" };
     }
-    const response = await fetchImpl(`${githubApi}/copilot_internal/user`, {
+    // This endpoint uses the GitHub OAuth token, not the short-lived
+    // Copilot inference token. It works on the account's own GHE host too.
+    const response = await fetch(getUrls(auth.enterpriseUrl).USER_URL, {
       headers: {
-        ...headers,
+        ...HEADERS,
         Accept: "application/json",
         Authorization: `token ${auth.refresh}`,
       },
@@ -159,8 +154,8 @@ export async function readUsage(getAuth, { githubApi = "https://api.github.com",
       throw new Error("Invalid quota response");
     }
     // GitHub took the OAuth token, the sign-in that renews the inference
-    // token: an account magpie marked for a dropped inference token is signed
-    // in, whatever the quota says.
+    // token: an account magpie marked for a dropped inference token (an
+    // idle slot, plugins#618) is signed in, whatever the quota says.
     return { ...parseUsage(data), signIn: "renewed" };
   } catch {
     // Never include request headers, OAuth tokens or response bodies in errors.

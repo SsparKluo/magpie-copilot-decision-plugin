@@ -1,44 +1,37 @@
 # magpie-copilot-decision-plugin
 
-GitHub Copilot's **decision models** as a [magpie](https://usemagpie.ai) **System One decision provider**:
-yes/no, multiple-choice and score questions answered with probabilities in one
-call, for a routing group's classifier or anything that posts to the gateway's
-`/v1/systemone`.
+GitHub Copilot for [magpie](https://usemagpie.ai) and OpenCode: the community
+plugin's chat models, sign-in and quota, **plus Copilot's decision models** as
+a magpie System One decision provider — one sign-in, one quota card.
+
+A fork of [`@magpie-community/opencode-copilot-auth`](https://github.com/magpie-community/plugins/tree/main/packages/copilot)
+(MIT) with the decision models added; the same change is offered upstream, and
+once that is merged this repository can be retired for the community package
+without signing in again (both serve the provider id `github-copilot`).
 
 | Model | Endpoint on the Copilot API | Wire |
 | --- | --- | --- |
-| `copilot-decision/microsoft-decision-1-1` | `POST /v1/systemone` | the System One schema magpie speaks, passed through |
-| `copilot-decision/gpt-6-luna-decisions` | `POST /v1/decisions` | OpenAI's native Decisions API, translated both ways |
+| `github-copilot/microsoft-decision-1-1` | `POST /v1/systemone` | the System One schema magpie speaks, passed through |
+| `github-copilot/gpt-6-luna-decisions` | `POST /v1/decisions` | OpenAI's native Decisions API, translated both ways |
 
 GitHub serves each model on its own endpoint: sent to the other one it answers
 400 `no model endpoints available given user constraints`, so the plugin routes
-by model. Neither model is offered to agents as a chat model; magpie keeps
-decision models for classifiers and direct `/v1/systemone` calls.
+by model. The decision models are kept from agents (they give no text) and
+offered as a routing group's classifier and to direct `/v1/systemone` calls.
 
 ## Install
 
-From this repository:
-
 ```sh
 magpie plugin add github:SsparKluo/magpie-copilot-decision-plugin
+magpie plugin login github-copilot
 ```
 
-`magpie plugin update` picks up later commits. For development, add the
-folder instead (`magpie plugin add ./magpie-copilot-decision-plugin`): a
-folder is loaded where it is.
-
-## Sign in
+With the community plugin installed as well, one of them serves
+`github-copilot`; the sign-in is shared, and `magpie plugin use` picks:
 
 ```sh
-magpie plugin login copilot-decision
+magpie plugin use github:SsparKluo/magpie-copilot-decision-plugin github-copilot
 ```
-
-That is GitHub's device flow, the one the Copilot CLI and VS Code use (the same
-client id as the community Copilot plugin): open the link, enter the code. The
-GitHub token is kept by magpie in `~/.config/magpie/plugin-auth.json` (mode
-0600) and exchanged, when a request needs it, for a Copilot API token that
-lives about half an hour. Any Copilot plan works; the decision models are in
-public preview across all of them.
 
 ## Use
 
@@ -46,7 +39,7 @@ Ask the gateway (its address is in `magpie status`; `127.0.0.1:13425` by default
 
 ```sh
 curl -s http://127.0.0.1:13425/v1/systemone -H 'content-type: application/json' -d '{
-  "model": "copilot-decision/microsoft-decision-1-1",
+  "model": "github-copilot/microsoft-decision-1-1",
   "state": "Customer support ticket: my card was charged twice and the app crashes on startup.",
   "questions": {
     "department": {"type": "choice", "instructions": "Which department should handle this ticket?",
@@ -67,13 +60,13 @@ curl -s http://127.0.0.1:13425/v1/systemone -H 'content-type: application/json' 
  "usage":{"input_tokens":100,"output_tokens":3}}
 ```
 
-The same request with `"model": "copilot-decision/gpt-6-luna-decisions"` goes
+The same request with `"model": "github-copilot/gpt-6-luna-decisions"` goes
 to `/v1/decisions` in OpenAI's shape and comes back in this one. To make a
 routing group decide by intent with it, pick it as the group's classifier in
 Routing → Edit, or:
 
 ```sh
-magpie group rule add coder use=deepseek/deepseek-v4-flash intent="a quick question" classifier=copilot-decision/microsoft-decision-1-1
+magpie group rule add coder use=deepseek/deepseek-v4-flash intent="a quick question" classifier=github-copilot/microsoft-decision-1-1
 ```
 
 ## Quota
@@ -86,17 +79,19 @@ allowance: on an individual plan, two calls cost 0.9 premium credits
 ## Verified, and not
 
 Checked on 2026-12-22 with magpie 0.1.6651 and an individual Copilot plan:
-both models answered through the gateway (0.5–1.7 s), the account's quota
-read, and a wrong model on an endpoint came back as GitHub's 400.
+both decision models answered through the gateway (0.5–1.7 s) with the sign-in
+and quota of the `github-copilot` provider, and a wrong model on an endpoint
+came back as GitHub's 400. The chat path is the community plugin's, unchanged
+but for the token exchange being shared with the decision path; its 42 tests
+run here too.
 
-Not checked: GitHub Enterprise hosts (the sign-in and endpoints are
-github.com's), Business or Enterprise plans (the plugin asks the API host the
-token exchange names, as the official clients do), rate limits (none were
-exposed in the responses; a 429 is passed on with its `retry-after`), and
-`copilot_internal/user`'s other plans. The decision models are an
-experimental API that GitHub may change or remove, and it is offered for the
-Copilot SDK and noninteractive CLI rather than direct HTTP calls: this plugin
-makes those calls the same way magpie's other Copilot providers do.
+Not checked: decision endpoints on GitHub Enterprise hosts (the sign-in and
+chat are the community plugin's and work there; the decisions would be asked
+on the same host), Business or Enterprise plans, rate limits (none were
+exposed in the responses; a 429 is passed on with its `retry-after`). The
+decision models are an experimental API that GitHub may change or remove, and
+it is offered for the Copilot SDK and noninteractive CLI rather than direct
+HTTP calls: this plugin makes those calls the same way the chat ones are made.
 
 ## Privacy
 
@@ -107,7 +102,7 @@ an error.
 ## Development
 
 ```sh
-npm test          # node --test: the plugin against a local stand-in for GitHub's API
+bun test          # 49 tests: the community plugin's 42 and the decision path's 7
 ```
 
 To try a change without touching your own magpie:
@@ -116,15 +111,16 @@ To try a change without touching your own magpie:
 sb=$(mktemp -d)
 m() { env HOME=$sb XDG_CONFIG_HOME=$sb/.config XDG_CACHE_HOME=$sb/.cache MAGPIE_ADDR=127.0.0.1:3499 magpie "$@"; }
 m plugin add ./magpie-copilot-decision-plugin
-m plugin login copilot-decision
+m plugin login github-copilot
 m serve &
 curl -s http://127.0.0.1:3499/v1/systemone -H 'content-type: application/json' -d '{...}'
 ```
 
 ## License
 
-MIT. The sign-in flow and the quota reader are from the magpie community's
-[copilot](https://github.com/magpie-community/plugins/tree/main/packages/copilot)
-plugin, and the System One ↔ OpenAI translation from its
+MIT. The sign-in flow, request signing and quota reader are the magpie
+community's [copilot](https://github.com/magpie-community/plugins/tree/main/packages/copilot)
+plugin's, itself adapted from `opencode-copilot-auth` (SST); the System One ↔
+OpenAI translation is adapted from its
 [openai-decisions](https://github.com/magpie-community/plugins/tree/main/packages/openai-decisions)
-plugin, both MIT.
+plugin. All MIT.
