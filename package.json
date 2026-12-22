@@ -1,0 +1,43 @@
+{
+  "name": "@ssparkluo/magpie-copilot-decision",
+  "version": "0.1.0",
+  "description": "GitHub Copilot decision models (microsoft-decision-1-1, gpt-6-luna-decisions) as a magpie System One decision provider",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": ["index.mjs", "wire.mjs", "usage.mjs", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "magpie",
+    "magpie-plugin",
+    "github",
+    "copilot",
+    "decision-model",
+    "decisions",
+    "system-one"
+  ],
+  "license": "MIT",
+  "author": "Louis LUO <ssparkluo@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SsparKluo/magpie-copilot-decision-plugin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/SsparKluo/magpie-copilot-decision-plugin/issues"
+  },
+  "homepage": "https://github.com/SsparKluo/magpie-copilot-decision-plugin#readme",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "magpie": {
+    "name": "GitHub Copilot Decisions",
+    "summary": {
+      "en": "GitHub Copilot's decision models (microsoft-decision-1-1, gpt-6-luna-decisions) as System One classifiers for routing groups and /v1/systemone",
+      "zh": "把 GitHub Copilot 的决策模型（microsoft-decision-1-1、gpt-6-luna-decisions）接成 magpie 的 System One 决策 provider：路由组分类器、/v1/systemone"
+    },
+    "maxConcurrency": 4
+  }
+}
